@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.27.0 (2026-12-12)
+
+- The trial loop is documented and released: it switches one Claude Code setting on and off on random days of your own work and judges the cost per typed prompt. See "Test one setting on your own work" in the README.
+- The first trial record ships in `results/records/`, the author's loop test of `bash-output-limit` at 4000: verdict `no_saving_shown`. `results/README.md` describes it.
+- A trial needs Claude Code 2.1.341 or newer, because earlier versions could undo another program's edit to `settings.json`. `suggest` and `trial start` name both versions when the client is older.
+- The trial file holds the SHA-256 of every package file a tick, a stop and a record use. If one is replaced during a trial, the record gets the flag `code_changed`.
+- `hive trial status` prints a warning when the last applied tick is more than 48 hours old.
+- `hive trial start` and `hive record` print one line when the plan is not set (`hive config --plan`).
+- Records: `client` has `version_low` and `version_high`, and all three client versions come only from the trial's own sessions. `hive` is the package version that started the trial.
+- `hive suggest` counts a shared record only on the line of its own value and catalog version.
+- `hive report`: the shortest period is 7 days; a shorter `--days` ends with one line and exit code 2.
+- Model ids are matched to the price file by one rule (see the README). A Bedrock or Vertex id gets the first-party price, and Checks counts those calls. An id that is not in the price file has no price; before, a newer model could take the price of an older line, such as `claude-fable-5` for `claude-fable-5-3`.
+- Prices: `api-v3`, read from the pricing page on 2026-12-12, with the same prices as `api-v2`.
+- The hive package is 0.2.0. Retrieval server: unchanged, still 0.25.2.
+
 ## 0.26.2 (2026-11-28)
 
 - Fix: `scripts\connect-claude-desktop.ps1 -Undo` now removes the one entry `token-optimization-system` from Claude Desktop's config file and leaves the rest as it is. Before, it put back the newest backup of the whole file. After a second run of the script that backup already held the entry, so `-Undo` left it in place, and changes made to the config after the backup were lost.

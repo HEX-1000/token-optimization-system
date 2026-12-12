@@ -11,7 +11,7 @@ that was already in the session, for example after a compaction.
 
 Version 1 had no "earlier record" condition. Its rule matched in 41% to 50% of the cases on records
 written before the result existed, so its needed rate counts words in circulation; it is reported as the
-upper bound (`needed_upper`) and is not part of the pass rule (eval/hive/STEP5_DECISIONS.md section 1).
+upper bound (`needed_upper`) and is not part of the pass rule.
 
 - A result that is not needed saves its removed tokens times the later calls it stays in context, at
   each call's cache-read price (the carried read weight of the breakdown).

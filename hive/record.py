@@ -5,6 +5,11 @@ weights id (^[a-z0-9-]{1,40}$), a version (^\\d+(\\.\\d+){0,3}$) or an ISO week 
 at a fixed position of the schema below; keys are fixed too, except the names of a method's parameters,
 which are ids. Numbers have at most 3 significant digits; node shares are multiples of 0.05. The
 validator rejects anything else, so a record can carry no name, path, text or fine date.
+
+`hive` is the package version that started the trial (the trial file's `hive`; 0.1.0 for a trial file
+without it, since only 0.1.0 wrote such files). `client` counts the trial's sessions only: interactive
+sessions that started on or after the first applied tick and before the stop. `version` is the most common
+client version among them, `version_low` and `version_high` the lowest and the highest.
 """
 import json
 import math
@@ -15,7 +20,7 @@ from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import __version__, guards, store, verdict
+from . import catalog, guards, store, verdict
 
 SCHEMA_ID = "hive-record/1"
 ID = re.compile(r"^[a-z0-9-]{1,40}$")
@@ -24,7 +29,8 @@ WEEK = re.compile(r"^\d{4}-W\d{2}$")
 OS_VALUES = ("windows", "linux", "macos", "other")
 PLANS = ("pro", "max5", "max20", "team", "api", "unknown")
 FLAGS = ("settings_changed", "overridden", "stopped_by_user_harm", "stopped_by_user_other", "max_calendar_days",
-         "excluded_sessions_over_10pct", "cost_undefined_draws", "guard_undefined_draws", "not_applied")
+         "excluded_sessions_over_10pct", "cost_undefined_draws", "guard_undefined_draws", "not_applied",
+         "code_changed")
 SHARES = ("agentic", "model_effort", "chat", "vision", "other")
 SHARE_PERIOD_DAYS = 28
 
@@ -39,7 +45,8 @@ SCHEMA = {
     "weights": "id",
     "method": {"id": "id", "version": INT, "params": ("map", "id", NUM)},
     "kept_on": ("list", "id"),
-    "client": {"name": ("enum", ("claude-code",)), "version": ("nullable", "version")},
+    "client": {"name": ("enum", ("claude-code",)), "version": ("nullable", "version"),
+               "version_low": ("nullable", "version"), "version_high": ("nullable", "version")},
     "os": ("enum", OS_VALUES),
     "plan": ("enum", PLANS),
     "start_week": "week",
@@ -146,7 +153,7 @@ def validate(rec):
     After the schema, ids are checked against this release: the method and kept methods must be catalog
     entries, the parameter must be the method's own with an allowed value, and the weights id must be a
     weights file. So no position takes a string that is not a known value."""
-    from . import catalog, weights
+    from . import weights
     errors = []
     _check(rec, SCHEMA, "record", errors)
     if errors:
@@ -217,15 +224,32 @@ def _num(x):
     return None if x is None else sig3(x)
 
 
+def client_versions(trial, rows):
+    """(most common, lowest, highest) client version of the trial's sessions: counted sessions
+    (trial.counted_session) that started on or after the first applied tick and before the stop."""
+    from . import trial as _trial
+    applied = sorted(_trial.parse(r["time"]) for r in _trial.arm_log(trial["trial_id"]) if r["event"] == "applied")
+    stop = trial.get("stop", {}).get("time")
+    if not applied or not stop:
+        return None, None, None
+    first, end = applied[0], _trial.parse(stop)
+    versions = Counter(r.get("client_version") for r in rows
+                       if _trial.counted_session(r) and first <= _trial.parse(r["start"]) < end
+                       and catalog.version_tuple(r.get("client_version")))
+    if not versions:
+        return None, None, None
+    ordered = sorted(versions, key=catalog.version_tuple)
+    most = max(versions.items(), key=lambda kv: (kv[1], catalog.version_tuple(kv[0])))[0]
+    return most, ordered[0], ordered[-1]
+
+
 def build(trial, rows, kept=(), plan="unknown", platform=None):
     """The record dict of a finished trial. Raises ValueError when no record may be made."""
     res = trial.get("result") or {}
     if res.get("verdict") is None:
         raise ValueError("no record: the trial has no verdict ({})".format(res.get("error", "not finished")))
     start = date.fromisoformat(trial["start_date"])
-    versions = Counter(r.get("client_version") for r in rows
-                       if (r.get("start") or "")[:10] >= trial["start_date"] and r.get("entrypoint") == "cli")
-    client_version = next((v for v, _ in versions.most_common() if isinstance(v, str) and VERSION.match(v)), None)
+    client_version, version_low, version_high = client_versions(trial, rows)
     arms = {}
     for arm in ("on", "off"):
         a = res["arms"][arm]
@@ -235,13 +259,14 @@ def build(trial, rows, kept=(), plan="unknown", platform=None):
     rp = trial.get("replay")
     rec = {
         "schema": SCHEMA_ID,
-        "hive": __version__,
+        "hive": trial.get("hive", "0.1.0"),
         "verdict_code": trial["verdict_code"],
         "weights": trial["weights"],
         "method": {"id": trial["method"]["id"], "version": trial["method"]["version"],
                    "params": {k: sig3(v) for k, v in trial["method"]["params"].items()}},
         "kept_on": sorted(k["id"] for k in kept if k["id"] != trial["method"]["id"]),
-        "client": {"name": "claude-code", "version": client_version},
+        "client": {"name": "claude-code", "version": client_version, "version_low": version_low,
+                   "version_high": version_high},
         "os": os_name(platform),
         "plan": plan if plan in PLANS else "unknown",
         "start_week": iso_week(start),

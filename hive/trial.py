@@ -10,20 +10,32 @@ real user settings file (~/.claude/settings.json) only as a live trial: one star
 set, by the user at the keyboard. The start writes `live` into the trial file, so that the scheduled tick
 and the stop, which run without that variable, may change that file for this trial only; and only a live
 trial creates the scheduled task. Any other trial is a dry run of the task (hive.schedule).
+
+Updates: the scheduled task runs the package in its install folder, with no frozen copy. The start writes
+`hive` (the package version) and `code` (the SHA-256 of every file a tick, a stop and a record use: CODE_MODULES,
+the method's catalog entry and the trial's weights file) into the trial file. Every tick and the stop compare;
+a difference is written to the arm log once as `code_changed` with the names of the changed files, and the
+record gets the flag code_changed. verdict.py keeps its stricter rule: a change means no verdict.
 """
+import hashlib
 import json
 import os
 import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import catalog, schedule, settings, store, verdict
+from . import __version__, catalog, schedule, settings, store, verdict
 from . import weights as _weights
 
 ALLOW_LIVE = "HIVE_ALLOW_LIVE"
 SETTINGS_ENV = "HIVE_CLAUDE_SETTINGS"
 EXCLUDED_FLAG = 0.10
 STOP_REASONS = ("schedule", "max_days", "harm", "other")
+PACKAGE_DIR = Path(__file__).resolve().parent
+# The modules a tick, a stop and a record run (a test checks that this list holds every module they import).
+CODE_MODULES = ("trial", "schedule", "settings", "store", "verdict", "weights", "catalog", "sense", "breakdown",
+                "guards", "profile", "prompts", "record")
+STALE_TICK_HOURS = 48
 
 
 class TrialError(RuntimeError):
@@ -91,6 +103,41 @@ def arm_log(trial_id):
     return [r for r in store.read_jsonl(paths()["arm_log"]) if r.get("trial") == trial_id]
 
 
+# ------------------------------------------------------------------ code hashes
+
+def code_files(method_id, weights_id):
+    """Package-relative names of the files a tick, a stop and a record use."""
+    return sorted([m + ".py" for m in CODE_MODULES] + ["catalog/{}.json".format(method_id),
+                                                       "weights/{}.json".format(weights_id)])
+
+
+def code_hashes(method_id, weights_id):
+    """{package-relative name: SHA-256, or None for a missing file}."""
+    out = {}
+    for name in code_files(method_id, weights_id):
+        path = PACKAGE_DIR / name
+        out[name] = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+    return out
+
+
+def changed_code(t):
+    """Sorted names of the files whose hash differs from the trial file's; [] for a trial without hashes."""
+    if not t.get("code"):
+        return []
+    now = code_hashes(t["method"]["id"], t["weights"])
+    return sorted(n for n in set(now) | set(t["code"]) if now.get(n) != t["code"].get(n))
+
+
+def check_code(t, now):
+    """Log `code_changed` with the changed names, once for each name."""
+    names = changed_code(t)
+    if not names:
+        return
+    logged = {n for r in arm_log(t["trial_id"]) if r["event"] == "code_changed" for n in r.get("files", [])}
+    if set(names) - logged:
+        log("code_changed", now, trial=t["trial_id"], files=names)
+
+
 # ------------------------------------------------------------------ start
 
 def start(method_id, value, now=None, rand=os.urandom, tz=None, weights_id=_weights.DEFAULT,
@@ -124,6 +171,7 @@ def start(method_id, value, now=None, rand=os.urandom, tz=None, weights_id=_weig
          "on_text": catalog.on_value_text(m, value), "settings_file": str(path), "live": live, "file_existed": existed,
          "prior": settings.get_raw(text, m["setting"]["path"]), "parent_created": False,
          "weights": weights_id, "verdict_code": verdict.VERDICT_CODE, "verdict_hash": verdict.code_hash(),
+         "hive": __version__, "code": code_hashes(m["id"], weights_id),
          "seed": int.from_bytes(rand(8), "big"), "start_date": first_day.isoformat(),
          "schedule": schedule.draw(m["max_calendar_days"], rand),
          "min_active_days": m["min_active_days_per_arm"], "max_days": m["max_calendar_days"],
@@ -235,6 +283,7 @@ def tick(now=None, tz=None, dirs=None, run_sensor=True, environ=None):
         return {"trial": None}
     if sense_error:
         log("sense_error", now, trial=t["trial_id"], error=sense_error)
+    check_code(t, now)
     idx = (schedule.trial_date(now, tz) - datetime.fromisoformat(t["start_date"]).date()).days
     if idx < 0:
         return {"trial": t["trial_id"], "waiting": True}
@@ -348,6 +397,7 @@ def stop(reason, now=None, tz=None, dirs=None, run_sensor=True):
     t = current()
     if t is None:
         raise TrialError("no trial is running")
+    check_code(t, now)
     ok, outside = _write_settings(t, t["prior"], now)
     path = Path(t["settings_file"])
     if not t["file_existed"] and settings.read(path)[0] == "{}\n":
@@ -380,7 +430,7 @@ def compute(t, tz=None):
     out["component_ratio"] = component_ratio(t, days)
     out["cost_per_call_ratio"] = cost_per_call_ratio(t, days)
     events = {r["event"] for r in arm_log(t["trial_id"])}
-    for ev in ("settings_changed", "overridden"):
+    for ev in ("settings_changed", "overridden", "code_changed"):
         if ev in events:
             out["flags"].append(ev)
     reason = t.get("stop", {}).get("reason")
@@ -416,8 +466,8 @@ def component_ratio(t, days):
 def cost_per_call_ratio(t, days):
     """Ratio on / off of the weighted cost per counted call, with its 90% interval: the cost interval of
     hive.verdict with counted calls in the place of typed prompts, by the same re-randomization and seed.
-    Reported in the record, not judged: cost per call does not see the calls a method adds
-    (eval/hive/STEP5_DECISIONS.md section 4)."""
+    Reported in the record, not judged: cost per call does not see the calls a method adds, for example
+    the calls that read back a result the method cut."""
     per_call = [dict(d, prompts=d["calls"]) for d in days]
     rz = verdict.randomize(verdict.pairs(per_call, t["own_guard"]), t["seed"])
     arm = {a: [sum(d["cost"] for d in days if d["arm"] == a), sum(d["calls"] for d in days if d["arm"] == a)]
@@ -428,7 +478,9 @@ def cost_per_call_ratio(t, days):
 
 
 def status(tz=None, now=None):
-    """Days done and active days per arm; never cost or guard numbers."""
+    """Days done and active days per arm; never cost or guard numbers. `warning` is a line when the last
+    applied tick (or the start, before the first) is more than STALE_TICK_HOURS old, else None. The task also
+    runs at logon, so a PC that was off gets its tick when the user logs on and status runs after it."""
     t = current()
     if t is None:
         return None
@@ -437,12 +489,18 @@ def status(tz=None, now=None):
     rows = store.read_jsonl(paths()["sessions"])
     applied = [r for r in arm_log(t["trial_id"]) if r["event"] == "applied"]
     errors = [r for r in store.read_jsonl(paths()["tick_errors"]) if r.get("time", "") >= t["created"]]
+    last = applied[-1]["time"] if applied else t["created"]
+    warning = None
+    if now - parse(last) > timedelta(hours=STALE_TICK_HOURS):
+        warning = ("Warning: the last applied tick was at {}, more than {} hours ago. Check that the scheduled "
+                   "task {} exists and that the package folder was not moved or deleted.".format(
+                       last, STALE_TICK_HOURS, schedule.TASK_NAME))
     return {"method": t["method"], "start_date": t["start_date"], "days_done": max(0, idx),
             "max_days": t["max_days"], "min_active_days": t["min_active_days"],
             "active_days": active_days(t, rows, tz, until=now),
             "last_tick": applied[-1]["time"] if applied else None,
             "last_tick_ok": applied[-1]["ok"] if applied else None,
-            "tick_errors": len(errors)}
+            "tick_errors": len(errors), "warning": warning}
 
 
 def tick_error(exc, now=None):

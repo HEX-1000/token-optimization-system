@@ -1,0 +1,26 @@
+{
+  "id": "api-v3",
+  "unit": "USD per million tokens",
+  "kinds": "input: uncached input; w5m: 5-minute cache write; w1h: 1-hour cache write; read: cache read; output: output",
+  "source": "Anthropic API pricing page (platform.claude.com/docs/en/about-claude/pricing), fetched 2026-12-12, with the model ids of the models overview (platform.claude.com/docs/en/about-claude/models/overview). The same models and the same prices as api-v2: every price of api-v2 is equal to the page on 2026-12-12, and the page lists no model that is not retired and not in api-v2. claude-sonnet-4-5 is kept: the page marks it retired except on Amazon Bedrock, whose ids are priced as the first-party model. Prices at speed standard, service tier standard and global routing. claude-haiku-5-5 at prompts up to 100,000 tokens. A logged model id is matched by the rule of hive.breakdown.model_key.",
+  "models": {
+    "claude-opus-5-5": {"input": 4.0, "w5m": 5.0, "w1h": 8.0, "read": 0.20, "output": 20.0},
+    "claude-sonnet-5-5": {"input": 2.0, "w5m": 2.5, "w1h": 4.0, "read": 0.10, "output": 10.0},
+    "claude-opus-4-6": {"input": 5.0, "w5m": 6.25, "w1h": 10.0, "read": 0.50, "output": 25.0},
+    "claude-haiku-5-5": {"input": 0.10, "w5m": 0.125, "w1h": 0.20, "read": 0.01, "output": 0.50},
+    "claude-fable-5-2": {"input": 8.0, "w5m": 10.0, "w1h": 16.0, "read": 0.20, "output": 40.0},
+    "claude-mythos-5-2": {"input": 8.0, "w5m": 10.0, "w1h": 16.0, "read": 0.20, "output": 40.0},
+    "claude-fable-5-1": {"input": 10.0, "w5m": 12.5, "w1h": 20.0, "read": 0.25, "output": 50.0},
+    "claude-mythos-5-1": {"input": 10.0, "w5m": 12.5, "w1h": 20.0, "read": 0.25, "output": 50.0},
+    "claude-fable-5": {"input": 10.0, "w5m": 12.5, "w1h": 20.0, "read": 1.0, "output": 50.0},
+    "claude-mythos-5": {"input": 10.0, "w5m": 12.5, "w1h": 20.0, "read": 1.0, "output": 50.0},
+    "claude-opus-5": {"input": 5.0, "w5m": 6.25, "w1h": 10.0, "read": 0.50, "output": 25.0},
+    "claude-opus-4-8": {"input": 5.0, "w5m": 6.25, "w1h": 10.0, "read": 0.50, "output": 25.0},
+    "claude-opus-4-7": {"input": 5.0, "w5m": 6.25, "w1h": 10.0, "read": 0.50, "output": 25.0},
+    "claude-opus-4-5": {"input": 5.0, "w5m": 6.25, "w1h": 10.0, "read": 0.50, "output": 25.0},
+    "claude-sonnet-5": {"input": 2.0, "w5m": 2.5, "w1h": 4.0, "read": 0.20, "output": 10.0},
+    "claude-sonnet-4-6": {"input": 3.0, "w5m": 3.75, "w1h": 6.0, "read": 0.30, "output": 15.0},
+    "claude-sonnet-4-5": {"input": 3.0, "w5m": 3.75, "w1h": 6.0, "read": 0.30, "output": 15.0},
+    "claude-haiku-4-5": {"input": 1.0, "w5m": 1.25, "w1h": 2.0, "read": 0.10, "output": 5.0}
+  }
+}

@@ -12,8 +12,13 @@ merged into one row "MCP tools", a label not on the list is printed as "other", 
 only when it has the form of a Claude model id. --names adds the server names, the raw model ids and a
 table per project, and says so in its first line. There is no table per day and none per session.
 
-Prices come from the weights file WEIGHTS (api-v2: api-v1's five models and the other models of the
-pricing page). weights.DEFAULT and the module-wide prices of breakdown are restored after a run.
+Prices come from the weights file WEIGHTS (api-v3: the models of the pricing page read on 2026-12-12, the
+same prices as api-v2). A model id is priced by the rule of breakdown.model_key: a Bedrock or Vertex form of
+a first-party id is priced as the first-party model, and Checks counts those calls. weights.DEFAULT and the
+module-wide prices of breakdown are restored after a run.
+
+The shortest period is MIN_DAYS days. A trial's schedule is drawn in pairs of days, so any 7 calendar days
+hold 3 or 4 on-days and a report is never one arm; this program does not hand out one day's numbers.
 
 The thinking and effort tables (step 13 of the dev repo's plan): thinking tokens come from the loader's calls;
 the effort level does not, because breakdown.py does not read it, so call_fields reads each file's records a
@@ -34,8 +39,9 @@ from . import __version__
 from . import breakdown as tb
 from . import profile, sense
 
-WEIGHTS = "api-v2"
+WEIGHTS = "api-v3"
 PERIOD_DAYS = 28
+MIN_DAYS = 7          # no shorter period: a report of one day would show a running trial's day
 MCP = "MCP tools"
 OTHER = "other"
 OTHER_MODEL = "other model id"
@@ -67,7 +73,8 @@ LABELS = {
 CAT_ORDER = ["prefix", "injected", "prompt", "compaction summary", "thinking", "assistant text",
              "tool input", "tool result", "image", "cache rebuild", "residual"]
 KINDS = ("uncached input", "5-minute cache writes", "1-hour cache writes", "cache reads", "output")
-MODEL_ID = re.compile(r"^(?:[a-z]{2,4}\.)?(?:anthropic\.)?claude-[a-z0-9.-]{1,60}(?:@\d{8})?(?::\d{1,3})?$")
+MODEL_ID = re.compile(r"^(?:(?:us|eu|apac|jp|au|global|us-gov)\.)?(?:anthropic\.)?claude-[a-z0-9.-]{1,60}(?:@\d{8})?"
+                      r"(?::\d{1,3})?$")
 LEVELS = ("low", "medium", "high", "xhigh", "max")      # Claude Code's effort levels, lowest first
 NOT_LOGGED = "not logged"
 OTHER_LEVEL = "other level"
@@ -95,13 +102,8 @@ def relabel(rows, names=False):
 
 
 def price_key(model):
-    """The weights entry breakdown.price_for uses for a model id: exact, else the longest prefix; or None."""
-    if not isinstance(model, str):
-        return None
-    if model in tb.PRICES:
-        return model
-    keys = [k for k in tb.PRICES if model.startswith(k)]
-    return max(keys, key=len) if keys else None
+    """The weights entry breakdown.price_for uses for a model id (breakdown.model_key), or None."""
+    return tb.price_key(model)
 
 
 def show_model(model, names=False):
@@ -211,6 +213,7 @@ def summarize(sessions, names=False):
     models = defaultdict(lambda: [0, 0.0, set()])        # shown id -> calls, weighted, weights entries
     kinds = [[0, 0.0] for _ in KINDS]
     unpriced = Counter()
+    platform = 0
     for s in sessions:
         for c in s.fd.calls:
             if not c.counted:
@@ -219,6 +222,7 @@ def summarize(sessions, names=False):
             m = models[show_model(c.model, names)]
             m[0] += 1
             m[2].add(price_key(c.model))
+            platform += 1 if tb.is_platform_id(c.model) else 0
             for i, t in enumerate(split):
                 kinds[i][0] += t
             if cost is None:
@@ -227,7 +231,7 @@ def summarize(sessions, names=False):
             m[1] += sum(cost)
             for i, w in enumerate(cost):
                 kinds[i][1] += w
-    d["models"], d["kinds"], d["unpriced"] = dict(models), kinds, unpriced
+    d["models"], d["kinds"], d["unpriced"], d["platform"] = dict(models), kinds, unpriced, platform
     d["thinking"], d["levels"], d["no_think_count"], d["thinking_drops"] = thinking_summary(sessions, names)
     tops =[max((c.context for c in s.fd.calls if c.counted), default=0) for s in sessions
             if s.kind == "main" and s.calls]
@@ -409,6 +413,8 @@ def check_lines(d):
     return ["Checks",
             "  Calls without a price: {:,}{}".format(n, " ({})".format(ids) if n else ""),
             "  Every weighted total above leaves out the calls without a price.",
+            "  Calls priced through a Bedrock or Vertex model id: {:,}; they have the first-party price, and the "
+            "platform's own prices can differ.".format(d["platform"]),
             "  Calls without a thinking token count in the log: {:,}; their thinking is counted as 0.".format(
                 d["no_think_count"]),
             "  Thinking drops inside a context (thinking_drop or thinking_stripped events not at a call that "
@@ -445,6 +451,8 @@ def render(d, since, today, days, names=False):
 
 def run(dirs=None, days=PERIOD_DAYS, names=False, today=None):
     """(text, exit code). dirs None means the default log folders."""
+    if days < MIN_DAYS:
+        return "The shortest period is {} days: use --days {} or more.".format(MIN_DAYS, MIN_DAYS), 2
     searched = [Path(x) for x in dirs] if dirs is not None else candidate_dirs()
     found = [x for x in searched if x.is_dir()]
     today = today or datetime.now(timezone.utc).date()

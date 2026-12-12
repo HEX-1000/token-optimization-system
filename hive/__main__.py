@@ -12,6 +12,14 @@ def _dirs(args):
     return [Path(d) for d in args.dir] if args.dir else sense.default_dirs()
 
 
+PLAN_UNKNOWN = "The plan is unknown, so the record will say unknown; set it with `hive config --plan`."
+
+
+def _plan():
+    plan = (store.read_json(store.data_dir() / "config.json", {}) or {}).get("plan", "unknown")
+    return plan if plan in record.PLANS else "unknown"
+
+
 def cmd_report(args):
     from . import report
     if args.days < 1:
@@ -52,6 +60,10 @@ def cmd_trial(args):
         rows = store.read_jsonl(store.data_dir() / "sessions.jsonl")
         met = suggest.metrics(rows, datetime.now(timezone.utc).date())
         elig = suggest.eligibility(m, met, value)
+        too_old = suggest.client_problem(m, met)
+        if too_old:
+            print("Not started: {}.".format(too_old))
+            return 1
         rp = None
         if m["replay"] == "bash_output_limit":
             rp = replay.summary(replay.run(_dirs(args), values), value) if value in values else None
@@ -69,6 +81,8 @@ def cmd_trial(args):
             print("This is a live trial: it changes your Claude Code user settings file, and a scheduled task "
                   "({}) runs `{} -B -m hive tick` in {} at 04:00 and at logon until the trial ends.".format(
                       schedule.TASK_NAME, schedule.task_python(), schedule.package_parent()))
+        if _plan() == "unknown":
+            print(PLAN_UNKNOWN)
         if not args.yes and input("Type yes to start: ").strip().lower() != "yes":
             print("Not started.")
             return 1
@@ -86,7 +100,13 @@ def cmd_trial(args):
             print("Scheduled task (dry run, nothing created): " + " ".join(plan["create"]))
     elif args.action == "status":
         s = trial.status()
-        print("No trial is running." if s is None else json.dumps(s, indent=2, sort_keys=True))
+        if s is None:
+            print("No trial is running.")
+        else:
+            warning = s.pop("warning")
+            print(json.dumps(s, indent=2, sort_keys=True))
+            if warning:
+                print(warning)
     elif args.action == "stop":
         v = trial.stop(args.reason or "other", dirs=_dirs(args))
         print("Trial stopped and the setting restored. Verdict: {}".format(v))
@@ -126,9 +146,11 @@ def cmd_record(args):
         sys.exit("No finished trial.")
     rows = store.read_jsonl(store.data_dir() / "sessions.jsonl")
     kept = store.read_json(store.data_dir() / "kept.json", []) or []
-    cfg = store.read_json(store.data_dir() / "config.json", {}) or {}
-    rec = record.build(done[-1], rows, kept, cfg.get("plan", "unknown"))
+    plan = _plan()
+    rec = record.build(done[-1], rows, kept, plan)
     print("Record written: {}".format(record.write(rec)))
+    if plan == "unknown":
+        print(PLAN_UNKNOWN)
 
 
 def cmd_share(args):

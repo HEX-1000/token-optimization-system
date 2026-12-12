@@ -15,7 +15,15 @@ from pathlib import Path
 
 CATALOG_DIR = Path(__file__).resolve().parent / "catalog"
 ID = re.compile(r"^[a-z0-9-]{1,40}$")
+VERSION = re.compile(r"^\d+(\.\d+){0,3}$")
 KINDS = ("setting",)
+# Lowest Claude Code version a node needs for a method of each kind, whatever the entry's own
+# min_client_version (the version in which the entry's setting exists); a node needs the higher of the two.
+# Kind setting: every tick writes the user settings file, and Claude Code 2.1.341 "Fixed Claude Code sometimes
+# undoing another program's edit to settings.json" (its release note); the tick is such a program. The floor
+# is raised when a later release note shows a settings defect, and is never below 2.1.330, the lowest client
+# that ran through a full trial.
+KIND_FLOOR = {"setting": "2.1.341"}
 METRICS = ("s_window", "bash_cost_share")
 # component id -> weighted cost of that component in a sessions.jsonl row
 COMPONENTS = {"bash_cost": lambda row: row["bash"]["cost"]}
@@ -42,6 +50,23 @@ def load(method_id):
     if len(m["params"]) != 1:
         raise ValueError("catalog entry {}: exactly one parameter is supported".format(method_id))
     return m
+
+
+def version_tuple(v):
+    """(2, 1, 322) from "2.1.322"; None when v is not a version."""
+    if not isinstance(v, str) or not VERSION.match(v):
+        return None
+    return tuple(int(x) for x in v.split("."))
+
+
+def min_client(m):
+    """(version a node needs for the method, where it comes from: 'kind' or 'setting')."""
+    floor = KIND_FLOOR[m["kind"]]
+    own = m.get("min_client_version")
+    own_t, floor_t = version_tuple(own), version_tuple(floor)
+    if own_t is not None and floor_t is not None and own_t > floor_t:
+        return own, "setting"
+    return floor, "kind"
 
 
 def all_ids():

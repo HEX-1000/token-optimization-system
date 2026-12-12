@@ -1,4 +1,4 @@
-"""Tests of `hive report` and the weights file api-v2. Run from the folder that holds hive/:
+"""Tests of `hive report`, the weights files api-v2 and api-v3 and the model id rule of breakdown.model_key. Run from the folder that holds hive/:
 
     python -B -m unittest discover -s hive/tests -t . -v
 
@@ -167,7 +167,8 @@ class Totals(Base):
         self.assertIn("weighted {})".format(report.fmt_usd(cost)), text)
         self.assertIn("Calls without a price: 1 (other model id 1)", text)
         self.assertIn("Every weighted total above leaves out the calls without a price.", text)
-        self.assertIn("Weights: api-v2.", text)
+        self.assertIn("Weights: api-v3.", text)
+        self.assertIn("Calls priced through a Bedrock or Vertex model id: 0;", text)
         for head in ("By source", "Compartments", "By model", "By token kind", "Context", "Checks"):
             self.assertIn("\n" + head, "\n" + text)
         self.assertNotIn(" per day", text)
@@ -498,6 +499,99 @@ class WeightsV2(unittest.TestCase):
             self.assertEqual(report.price_key("claude-sonnet-4-5-20250929"), "claude-sonnet-4-5")
         finally:
             breakdown.use_weights(weights.DEFAULT)
+
+
+class MinimumPeriod(Base):
+    def test_fewer_than_7_days_is_refused_with_one_line(self):
+        chain3(start=start(2)).write(self.root, name="s1")
+        for days in ("1", "6"):
+            text, code = self.cli("--days", days)
+            self.assertEqual(code, 2)
+            self.assertEqual(text.strip().splitlines(), ["The shortest period is 7 days: use --days 7 or more."])
+        text, code = self.cli("--days", "7")
+        self.assertEqual(code, 0)
+        self.assertIn("(last 7 days, UTC)", text)
+
+
+def old_price_key(model, prices):
+    """The rule of hive 0.1.0: exact, else the longest key that the id starts with."""
+    if model in prices:
+        return model
+    keys = [k for k in prices if model.startswith(k)]
+    return max(keys, key=len) if keys else None
+
+
+class ModelIds(Base):
+    TABLE = (("claude-opus-5-5", "claude-opus-5-5", False),
+             ("claude-haiku-4-5-20251001", "claude-haiku-4-5", False),
+             ("claude-haiku-4-5@20251001", "claude-haiku-4-5", True),
+             ("us.anthropic.claude-sonnet-4-5-20250929-v1:0", "claude-sonnet-4-5", True),
+             ("global.anthropic.claude-opus-4-6-v1", "claude-opus-4-6", True),
+             ("anthropic.claude-opus-4-6", "claude-opus-4-6", True),
+             ("us-gov.anthropic.claude-opus-4-6-v1:0", "claude-opus-4-6", True),
+             ("claude-opus-5-5[1m]", "claude-opus-5-5", False),
+             ("claude-fable-5-3", None, False),
+             ("claude-opus-5-6", None, False))
+
+    def setUp(self):
+        super().setUp()
+        breakdown.use_weights("api-v3")
+
+    def tearDown(self):
+        breakdown.use_weights(weights.DEFAULT)
+        super().tearDown()
+
+    def test_the_table_of_the_rule(self):
+        for model, key, platform in self.TABLE:
+            self.assertEqual(breakdown.price_key(model), key, model)
+            self.assertEqual(report.price_key(model), key, model)
+            self.assertEqual(breakdown.price_for(model), None if key is None else breakdown.PRICES[key], model)
+            self.assertEqual(breakdown.is_platform_id(model), platform, model)
+        for model in (None, 7, "gateway-model-7", "eu.claude-opus-5-5", "xx.anthropic.claude-opus-5-5"):
+            self.assertIsNone(breakdown.price_for(model), model)
+
+    def test_a_later_id_of_each_short_key_has_no_price(self):
+        for short, later in (("claude-opus-5", "claude-opus-5-6"), ("claude-sonnet-5", "claude-sonnet-5-6"),
+                             ("claude-fable-5", "claude-fable-5-3"), ("claude-mythos-5", "claude-mythos-5-3")):
+            self.assertEqual(breakdown.price_key(short), short)
+            self.assertEqual(old_price_key(later, breakdown.PRICES), short)      # the price of 0.1.0
+            self.assertIsNone(breakdown.price_for(later), later)
+
+    def test_the_ids_of_api_v1_are_priced_alike_under_both_rules(self):
+        breakdown.use_weights("api-v1")
+        ids = list(weights.load("api-v1")["models"]) + ["claude-opus-4-8", "claude-sonnet-4-5-20250929"]
+        self.assertEqual(len(ids), 7)
+        for model in ids:
+            old = old_price_key(model, breakdown.PRICES)
+            self.assertEqual(breakdown.price_key(model), old, model)
+
+    def test_the_report_counts_platform_ids_and_prints_them_by_the_prefix_list(self):
+        log = Log(start(2), "D:\\Work\\Bedrock")
+        u = log.user("go")
+        log.call("b1", text("a"), use(inp=1000, out=10), u, model="us.anthropic.claude-sonnet-4-5-20250929-v1:0")
+        log.call("b2", text("b"), use(inp=1000, out=10), u, model="global.anthropic.claude-opus-4-6-v1")
+        log.call("b3", text("c"), use(inp=1000, out=10), u, model="claude-opus-5-5")
+        log.write(self.root, folder="B", name="s1")
+        out, code = self.cli()
+        self.assertEqual(code, 0)
+        self.assertIn("Calls priced through a Bedrock or Vertex model id: 2;", out)
+        self.assertIn("Calls without a price: 0", out)
+        self.assertIn("global.anthropic.claude-opus-4-6-v1", out)
+        for m in ("us-gov.anthropic.claude-opus-4-6-v1:0", "apac.anthropic.claude-opus-4-6-v1"):
+            self.assertEqual(report.show_model(m), m)
+        for m in ("ab.claude-opus-5-5", "zz.anthropic.claude-opus-4-6"):
+            self.assertEqual(report.show_model(m), report.OTHER_MODEL)
+
+
+class WeightsV3(unittest.TestCase):
+    def test_api_v3_has_the_models_and_prices_of_api_v2(self):
+        # The pricing page read on 2026-12-12 showed every price of api-v2 unchanged and no new model.
+        v2, v3 = weights.load("api-v2"), weights.load("api-v3")
+        self.assertEqual(v3["models"], v2["models"])
+        self.assertNotIn("starts with", v3["source"])
+        self.assertIn("2026-12-12", v3["source"])
+        self.assertEqual(report.WEIGHTS, "api-v3")
+        self.assertEqual(weights.DEFAULT, "api-v1")
 
 
 if __name__ == "__main__":

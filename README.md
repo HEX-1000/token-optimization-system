@@ -11,7 +11,7 @@
 
 Token Optimization System is one repository with two parts.
 
-- **Measure.** `python -m hive report` shows where the tokens of your Claude Code sessions went. It reads the session logs that Claude Code already keeps on your computer and writes nothing. See [Measure where your Claude Code tokens go](#measure-where-your-claude-code-tokens-go).
+- **Measure.** `python -m hive report` shows where the tokens of your Claude Code sessions went. It reads the session logs that Claude Code already keeps on your computer and writes nothing. See [Measure where your Claude Code tokens go](#measure-where-your-claude-code-tokens-go). The same package can switch one Claude Code setting on and off on random days of your own work and judge the effect: [Test one setting on your own work](#test-one-setting-on-your-own-work).
 - **Retrieve.** A small MCP server for Claude Desktop that returns a few sections of your own files instead of whole documents. See [Retrieval server for Claude Desktop](#retrieval-server-for-claude-desktop).
 
 Everything runs on your machine. There is no account, no telemetry and no network connection.
@@ -37,10 +37,10 @@ python -m hive report
 The first lines look like this. The numbers differ on every machine; `<n>` stands for a number and `<date>` for a date.
 
 ```text
-Hive 0.1.0 report, read only
+Hive 0.2.0 report, read only
 Period: sessions whose first record is dated <date> to <date> (last 28 days, UTC)
 Sessions: <n> main, <n> subagent; counted calls <n> (calls repeated from an earlier file, not counted: <n>)
-Weights: api-v2. Weighted cost is each token times the API price of its billing type for the call's model; it is not a bill, and on a subscription it stands in for plan usage.
+Weights: api-v3. Weighted cost is each token times the API price of its billing type for the call's model; it is not a bill, and on a subscription it stands in for plan usage.
 
 By source: tokens by category (main and subagent sessions)
   shares are of the total of all rows below (raw <n> tokens, weighted $<n>)
@@ -50,7 +50,7 @@ By source: tokens by category (main and subagent sessions)
   ...
 ```
 
-After that come the compartments (the sources grouped, for example into agentic work and chat text), the cost by model, the cost by token kind, the median of the largest context per session, and checks (calls without a price, share of context no source accounts for).
+After that come the compartments (the sources grouped, for example into agentic work and chat text), the cost by model, the cost by token kind, the median of the largest context per session, and checks (calls without a price, calls priced through a Bedrock or Vertex model id, share of context no source accounts for).
 
 The thinking table lists, for each model, the thinking tokens written as output, the cost of re-reading them in later calls ("later context"), and the total of the two. Use the total: on the author's machine thinking is 30.8% of the weighted cost, while the output column alone is 18.4%. Another table shows the effort levels found in the logs with calls and thinking tokens per call. Both name the most a lower level could remove, not a saving.
 
@@ -60,13 +60,17 @@ If no log is found, it prints one line and exits with code 1:
 No Claude Code session log found. Folders searched: <folder>, <folder>. Pass the log folder with --dir.
 ```
 
-Options: `--dir <folder>` (repeatable) names the log folder, `--days <n>` sets the period (default 28), and `--names` adds project and MCP server names. With `--names` the first line of the output says that it holds local names.
+Options: `--dir <folder>` (repeatable) names the log folder, `--days <n>` sets the period (default 28, at least 7; a shorter period ends with one line and exit code 2, so that the report never shows one day of a running trial), and `--names` adds project and MCP server names. With `--names` the first line of the output says that it holds local names.
 
 ### What the numbers are
 
-Weighted cost is each token times the API price of its type for the model of that call. The prices are in `hive/weights/api-v2.json` with their source, the Anthropic pricing page. The dollar figures are not a bill. On a subscription they stand in for how fast plan usage is spent. Calls to a model without a price are left out of every weighted total and are counted under Checks.
+Weighted cost is each token times the API price of its type for the model of that call. The prices are in `hive/weights/api-v3.json` with their source, the Anthropic pricing page read on 2026-12-12 (the same prices as `api-v2`). The dollar figures are not a bill. On a subscription they stand in for how fast plan usage is spent. Calls to a model without a price are left out of every weighted total and are counted under Checks.
+
+A model id from the logs is matched to the price file by one rule. From the front, the Bedrock prefix `anthropic.` is cut, together with an inference profile before it (`us.`, `eu.`, `apac.`, `jp.`, `au.`, `global.` or `us-gov.`). From the end, in this order: a tag in square brackets such as `[1m]`, a Bedrock version such as `-v1` or `-v1:0`, and a date of 8 digits after `-` or `@`. What is left must equal a model in the price file; there is no match by the start of an id. So `us.anthropic.claude-sonnet-4-5-20250929-v1:0` is priced as `claude-sonnet-4-5`, and a model released after the price file has no price until a new file lists it. A Bedrock or Vertex id gets the first-party price. Those platforms have their own prices, which can differ by region; Checks counts these calls.
 
 The report does not say that any change saves tokens, and it changes nothing on your machine.
+
+The author's own numbers, with their periods, counts and intervals, are in [docs/measurements.md](docs/measurements.md).
 
 ### Commands
 
@@ -77,7 +81,7 @@ The report does not say that any change saves tokens, and it changes nothing on 
 | `python -m hive baseline` | Reads the rows of `sense`: days with sessions in the last 28 days, sessions that cross 04:00, how much the cost per typed prompt varies from day to day, and how often failed tool calls, interrupts, repeated reads and repeated commands occur. Run `sense` first. |
 | `python -m hive replay bash-output-limit` | Replays the last 28 days as if Claude Code had cut each successful Bash or PowerShell result at 4,000, 8,000 or 15,000 characters (the setting `bashOutputMaxChars`). It prints the tokens that would have been saved, how often the cut-off part was named in a later step, and whether each limit passes. It is an estimate from the logs. No model call backs it, and it changes no setting. |
 
-The package has more commands (`trial`, `tick`, `keep`, `suggest`, `record`, `share`, `validate`, `simulate`, `config`, `note`) for a loop that switches one Claude Code setting on and off on random days and judges the effect. The code is in this repository and is being tested on the author's machine. It is not released and is not documented here. `trial start` refuses to change a real Claude Code settings file unless the environment variable `HIVE_ALLOW_LIVE=1` is set.
+The other commands (`suggest`, `simulate`, `config`, `trial`, `tick`, `note`, `record`, `validate`, `share`, `keep`) belong to the trial loop: see [Test one setting on your own work](#test-one-setting-on-your-own-work).
 
 Claude Code deletes session logs after 30 days by default (`cleanupPeriodDays` in its settings). `report` and `replay` read only the logs that still exist, so run `python -m hive sense` now and then to keep the numbers of older sessions.
 
@@ -86,6 +90,79 @@ Claude Code deletes session logs after 30 days by default (`cleanupPeriodDays` i
 - `report` reads the logs and writes nothing, not even the data folder. Without `--names` its output has no project name, path, command, MCP server name or session id, so it can be pasted into an issue.
 - `sense` and the commands that keep data write to `%USERPROFILE%\.token-optimization-system\hive\`, or to the folder in the environment variable `HIVE_HOME`. The rows hold project names and session ids, and they stay in that folder.
 - The package makes no network connection. To remove its data, delete the data folder.
+
+## Test one setting on your own work
+
+`report` shows where the tokens went. It cannot show whether a change saves, because your work differs from one week to the next. The trial loop tests one Claude Code setting on your own work: it switches the setting on and off on randomly drawn days for three to six weeks, compares the weighted cost per typed prompt on the two kinds of day, and writes a record that holds numbers only.
+
+The catalog has two methods:
+
+| Method | Setting | Values |
+|---|---|---|
+| `bash-output-limit` | `bashOutputMaxChars`: how many characters of a successful Bash or PowerShell result Claude receives inline; longer output goes to a file and Claude gets a preview and the path | 4,000, 8,000, 15,000 |
+| `compact-window` | `autoCompactWindow`: the context size at which Claude Code compacts the conversation | 200,000, 400,000 |
+
+### What a trial changes on your computer
+
+- One key of the Claude Code user settings file, `%USERPROFILE%\.claude\settings.json`: the method's key and nothing else. Before each write the file is copied to `backups\` in the data folder.
+- A scheduled task, `TokenOptimizationSystemHiveTick`, runs `python -B -m hive tick` in this repository's folder at 04:00 and at logon, for your user only and without administrator rights. Each run sets the key for the trial day (04:00 to 04:00 local time) and runs `sense`.
+- The stop puts the key back to its value from before the trial and removes the task.
+
+Nothing changes before the first trial day, which is the day after the start. A session reads the setting of the trial day in which it started; a session that runs on after the next day's state is set is not counted. If you set the key yourself during a trial, or a project's own settings file sets it, the record gets the flag `settings_changed` or `overridden`.
+
+### Minimum Claude Code version
+
+A trial needs Claude Code 2.1.341 or newer. Its release notes say "Fixed Claude Code sometimes undoing another program's edit to `settings.json`", and each tick is such an edit. On an older version `suggest` and `trial start` name both versions and the trial does not start. Claude Code updates itself unless you turned that off.
+
+### The commands, in order
+
+Run them from the folder that contains `README.md`, after `python -m hive sense`.
+
+1. `python -m hive suggest` lists each method and value: whether this computer is eligible, the replay estimate, and the records that other users shared (`results/records/`). `bash-output-limit` needs Bash and PowerShell results to be at least 10% of your weighted cost, and the value must pass the replay; `compact-window` needs the share that `suggest` prints for its window to be at least 30%.
+2. `python -m hive baseline` shows how many of the last 28 days had sessions, how many sessions cross 04:00 and how much the cost per typed prompt varies from day to day.
+3. `python -m hive simulate power --own` runs simulated trials on your own days and prints the share that would end with `saves`, for several true effects. Read it before you start.
+4. `python -m hive config --plan max5` records your plan (`pro`, `max5`, `max20`, `team`, `api` or `unknown`); the record carries it, because one plan can count usage differently from another. Without it, `trial start` and `record` print one line that says the record will say `unknown`.
+5. Start the trial. The environment variable is the switch that lets the program change your real settings file, and the start asks you to type `yes`:
+
+   ```powershell
+   $env:HIVE_ALLOW_LIVE = "1"
+   python -m hive trial start bash-output-limit --value 4000
+   ```
+
+6. `python -m hive trial status` shows the days done and the active days per arm (an active day has at least one interactive session), never cost. It prints a warning when the last applied tick is more than 48 hours old.
+7. `python -m hive note "<what went wrong>"` whenever something went wrong that the setting may have caused. The text stays in the data folder; the record holds only the number of notes on each kind of day.
+8. The trial stops itself once each arm has 10 active days, or after 42 calendar days. `python -m hive trial stop --reason harm` (or `--reason other`) stops it earlier, and the record gets the flag `stopped_by_user_harm` or `stopped_by_user_other`. The stop prints the verdict.
+9. `python -m hive record` writes the record to `records\` in the data folder, and `python -m hive validate <file>` checks it.
+10. `python -m hive share` prints the record (see [Sharing a record](#sharing-a-record)).
+11. `python -m hive keep <method>` sets the method's key to its trial value for good. It works only after the verdict `saves`; with any other verdict the setting stays off.
+
+During a trial, `status` shows no cost and `report` needs at least 7 days, so the program does not let you read a trial before it ends. A trial is not stopped early because it looks good.
+
+### What the verdict means
+
+Real work has no answer key, so the trial cannot measure quality. It counts traces of failure: for each method one "own guard" (a command run again for `bash-output-limit`, a file read again after a compaction for `compact-window`) and your notes. The cost is the weighted cost per typed prompt on the days with the setting on, divided by the same on the days with it off. Its 90% interval comes from redrawing the schedule the way the trial drew it. The first verdict that matches is given:
+
+| Verdict | When |
+|---|---|
+| `harm` | the own guard and the notes together rose on the days with the setting on (one test at 5%) |
+| `too_little_data` | one arm has fewer than 10 active days |
+| `costs_more` | the whole cost interval lies above 1 |
+| `saves` | the whole cost interval lies below 1 |
+| `no_saving_shown` | none of the above |
+
+`saves` means that the cost per typed prompt fell and that neither the own guard nor your notes rose by an amount the trial can detect. It does not mean equal quality. `no_saving_shown` does not mean that the setting does nothing: one computer detects only large effects, and the width of the interval shows how large. On one computer most trials end with `no_saving_shown`; `simulate power --own` shows your own odds. A stronger answer needs the same method and code version on many computers.
+
+### Updates, moving the folder, other systems
+
+The scheduled task runs the package in the folder the trial started from. If a file of the package is replaced there during a trial, for example by `git pull`, the record gets the flag `code_changed`; if the verdict code itself changed, the trial gets no verdict and no record. If the folder is moved or deleted, the task fails without a message: stop the trial first.
+
+The loop has been tested on Windows through one full trial. On Linux and macOS `trial start` prints two cron lines (04:00 and after a restart) for you to add with `crontab -e`, and you remove them after the stop; this is untested. Set the switch there with `HIVE_ALLOW_LIVE=1 python -m hive trial start ...`.
+
+### Sharing a record
+
+A record holds numbers, values from fixed lists, method and price file ids, versions and the week the trial started. It has no free text, no name or path and no date finer than a week, and numbers are rounded to 3 significant digits. It does show your plan, your weighted cost per typed prompt and the number of prompts on each arm.
+
+`python -m hive share` prints the record's exact bytes and its path. To share it, open a new issue with the form "Trial record" in this repository and paste them. Issues are public and show your GitHub user name next to the record. The program sends nothing. Records that pass the validator are copied to [results/records/](results/records/) and ship with the next release, where `suggest` counts them. The first record is described in [results/README.md](results/README.md).
 
 ## Retrieval server for Claude Desktop
 
@@ -238,11 +315,11 @@ This is free, open-source software, and it stays usable without contributing any
 
 The long-term plan is a privacy-safe way to learn from many installations. Users who opt in would share experiment results, such as a method, its settings and aggregate scores, never their documents, queries or file names. Improvements found on one machine could then be tested and released for everyone.
 
-The first part of that is in the code: a loop that switches one Claude Code setting on and off on random days, compares the cost per prompt on the two kinds of day, and writes a record that holds numbers only. It runs on the author's machine now. When one full trial has finished there, the loop and the record form will be documented for other users. Until then this repository shares and sends nothing, and opt-in contribution does not exist.
+The first part of that is the trial loop and its record (see [Test one setting on your own work](#test-one-setting-on-your-own-work)). Sharing a record is done by hand, as an issue; the program sends nothing.
 
 ## Versions
 
-Current: **0.26.2**, which fixes `-Undo` in the script that connects Claude Desktop. The measurement report (`python -m hive report`) is as in 0.26.1. The retrieval server is 0.25.2 (retrieval V0.25.0 with compact output) and has not changed. See [CHANGELOG.md](CHANGELOG.md).
+Current: **0.27.0**, which documents the trial loop and ships the first trial record. The hive package is 0.2.0. The retrieval server is 0.25.2 (retrieval V0.25.0 with compact output) and has not changed. See [CHANGELOG.md](CHANGELOG.md).
 
 Development and experiments happen in a separate repository. Changes reach this one after they are measured on the evaluation suite. Bug reports are welcome as [issues](../../issues), questions and ideas in [Discussions](../../discussions). Both are public, so do not paste document text, file names or folder paths there. If you tried the server on your own files, the "Report a result" form asks for numbers and a general description. It never asks for document text, file names or your questions.
 

@@ -1,4 +1,5 @@
-"""Tests of the record validator: it accepts the plan's example and rejects every free string."""
+"""Tests of the record validator (it accepts the plan's example and rejects every free string) and of the
+shipped records as `hive suggest` counts them."""
 import contextlib
 import copy
 import io
@@ -6,14 +7,17 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from hive import __main__ as cli
-from hive import record
+from hive import catalog, record, suggest
 
 EXAMPLE = {
     "schema": "hive-record/1", "hive": "0.1.0", "verdict_code": "2", "weights": "api-v1",
     "method": {"id": "bash-output-limit", "version": 1, "params": {"limit": 8000}},
-    "kept_on": [], "client": {"name": "claude-code", "version": "2.1.330"}, "os": "windows", "plan": "max5",
+    "kept_on": [],
+    "client": {"name": "claude-code", "version": "2.1.332", "version_low": "2.1.330", "version_high": "2.1.345"},
+    "os": "windows", "plan": "max5",
     "start_week": "2026-W49",
     "node_shares": {"agentic": 0.45, "model_effort": 0.2, "chat": 0.15, "vision": 0.05, "other": 0.15},
     "arms": {
@@ -147,10 +151,61 @@ class Validator(unittest.TestCase):
                 self.assertEqual(cli.main(["validate", str(good), str(bad)]), 1)
             self.assertNotIn("Secret Project Name", out.getvalue())
 
+    def test_the_version_range_may_be_null_and_is_required(self):
+        self.assertEqual(record.validate(put(EXAMPLE, ("client", "version_low"), None)), [])
+        self.assertEqual(record.validate(put(EXAMPLE, ("client", "version_high"), None)), [])
+        self.assertTrue(record.validate(put(EXAMPLE, ("client", "version_low"), "2.1.330 beta")))
+        bad = copy.deepcopy(EXAMPLE)
+        del bad["client"]["version_high"]
+        self.assertTrue(record.validate(bad))
+
+    def test_code_changed_is_a_flag(self):
+        self.assertEqual(record.validate(put(EXAMPLE, ("flags",), ["code_changed"])), [])
+        self.assertIn("code_changed", record.FLAGS)
+
     def test_shipped_records_are_valid(self):
         d = Path(record.__file__).resolve().parent.parent / "results" / "records"
         for f in sorted(d.glob("*.json")) if d.is_dir() else []:
             self.assertEqual(record.validate_bytes(f.read_bytes()), [], f.name)
+
+
+class HiveResults(unittest.TestCase):
+    """suggest.hive_results counts a record only on the line of its parameter value and entry version."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        for name, limit, ratio in (("a", 4000, 1.25), ("b", 4000, 0.9), ("c", 8000, 0.8)):
+            rec = put(put(EXAMPLE, ("method", "params", "limit"), limit), ("cost_ratio", "estimate"), ratio)
+            (self.dir / (name + ".json")).write_bytes(record.to_bytes(rec))
+        (self.dir / "bad.json").write_text("{", encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_a_record_shows_only_on_its_value(self):
+        m = catalog.load("bash-output-limit")
+        self.assertEqual(suggest.hive_results(m, 4000, self.dir),
+                         {"records": 2, "by_verdict": {"no_saving_shown": 2}, "median_cost_ratio": 1.075})
+        self.assertEqual(suggest.hive_results(m, 8000, self.dir)["records"], 1)
+        self.assertEqual(suggest.hive_results(m, 15000, self.dir),
+                         {"records": 0, "by_verdict": {}, "median_cost_ratio": None})
+
+    def test_a_record_of_another_entry_version_is_not_counted(self):
+        m = dict(catalog.load("bash-output-limit"), version=2)
+        self.assertEqual(suggest.hive_results(m, 4000, self.dir)["records"], 0)
+
+    def test_the_lines_of_suggest(self):
+        met = {"sessions": 3, "cost": 10.0, "s_window": {"200000": 0.1, "400000": 0.0}, "bash_cost_share": 0.2,
+               "client_version": "2.1.341"}
+        with mock.patch.object(suggest, "metrics", return_value=met):
+            _met, out = suggest.suggest([], [], run_replay=False, records_dir=self.dir)
+        lines = suggest.render(met, out).splitlines()
+        line = next(ln for ln in lines if ln.startswith("bash-output-limit limit=4000:"))
+        self.assertTrue(line.endswith("hive: 2 records (no_saving_shown 2), median cost ratio 1.07"), line)
+        for ln in lines[1:]:
+            if not ln.startswith(("bash-output-limit limit=4000:", "bash-output-limit limit=8000:")):
+                self.assertTrue(ln.endswith("hive: no records"), ln)
 
 
 if __name__ == "__main__":

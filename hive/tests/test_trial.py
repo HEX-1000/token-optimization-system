@@ -2,9 +2,13 @@
 
 Every trial here runs on a temporary settings file (HIVE_CLAUDE_SETTINGS) and synthetic logs.
 """
+import ast
+import contextlib
+import io
 import json
 import os
 import random
+import shutil
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -289,7 +293,8 @@ class FullTrial(Base):
         self.run_days(t, 6)
         s = trial.status(tz=UTC, now=at(date(2026, 12, 7)))
         self.assertEqual(set(s), {"method", "start_date", "days_done", "max_days", "min_active_days", "active_days",
-                                  "last_tick", "last_tick_ok", "tick_errors"})
+                                  "last_tick", "last_tick_ok", "tick_errors", "warning"})
+        self.assertIsNone(s["warning"])
         self.assertEqual(s["active_days"]["on"] + s["active_days"]["off"], 5)    # the 6th day's session is not sensed yet
 
     def test_another_key_changed_during_the_trial_is_kept(self):
@@ -396,18 +401,44 @@ class FullTrial(Base):
                         replay_result={"passes": True})
         self.assertFalse((self.home / "trial.json").exists())
 
-    def test_a_client_older_than_the_setting_is_not_eligible(self):
+    def test_a_client_older_than_the_floor_of_its_kind_is_not_eligible(self):
         from hive import catalog, suggest
+        self.assertEqual(catalog.KIND_FLOOR, {"setting": "2.1.341"})
         m = catalog.load("bash-output-limit")
+        self.assertEqual(catalog.min_client(m), ("2.1.341", "kind"))        # higher than the entry's 2.1.261
+        self.assertEqual(catalog.min_client(catalog.load("compact-window")), ("2.1.341", "kind"))
+        self.assertEqual(catalog.min_client(dict(m, min_client_version="2.1.400")), ("2.1.400", "setting"))
         met = {"bash_cost_share": 0.3}
-        for version, ok in (("2.1.322", True), ("2.1.261", True), ("2.1.260", False), ("2.0.999", False),
-                            (None, False)):
+        for version, ok in (("2.1.341", True), ("2.1.400", True), ("2.2.0", True), ("2.1.340", False),
+                            ("2.1.330", False), ("2.1.261", False), (None, False)):
             val, lo = suggest.eligibility(m, dict(met, client_version=version), 8000)
             self.assertEqual(val is not None and val >= lo, ok, version)
+            self.assertEqual(suggest.client_problem(m, dict(met, client_version=version)) is None, ok, version)
+        text = suggest.client_problem(m, dict(met, client_version="2.1.340"))
+        self.assertIn("2.1.340", text)
+        self.assertIn("2.1.341", text)
         rows = [{"start": "2026-11-0{}T10:00:00Z".format(i), "cost": 1.0, "bash": {"cost": 0.5},
                  "s_sums": {"200000": [0, 0], "400000": [0, 0]}, "client_version": v}
                 for i, v in ((1, "2.1.330"), (3, "2.1.250"), (2, "x"))]
         self.assertEqual(suggest.metrics(rows, date(2026, 11, 10))["client_version"], "2.1.250")   # newest session
+
+    def test_trial_start_and_suggest_name_both_versions(self):
+        from hive import suggest
+        today = datetime.now(UTC).date()
+        for i, v in ((3, "2.1.341"), (1, "2.1.340")):                    # the newest session decides
+            store.append_jsonl(self.home / "sessions.jsonl", {
+                "start": (today - timedelta(days=i)).isoformat() + "T10:00:00Z", "cost": 1.0, "bash": {"cost": 0.5},
+                "s_sums": {"200000": [0, 0], "400000": [0, 0]}, "client_version": v})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli(["trial", "start", "bash-output-limit", "--value", "4000", "--yes"])
+        self.assertEqual(code, 1)
+        self.assertIn("Not started: Claude Code 2.1.340 is older than 2.1.341", out.getvalue())
+        self.assertFalse((self.home / "trial.json").exists())
+        rows = store.read_jsonl(self.home / "sessions.jsonl")
+        text = suggest.render(*suggest.suggest(rows, [], run_replay=False))
+        self.assertEqual(text.count("Claude Code 2.1.340 is older than 2.1.341"), 1)
+        self.assertNotIn("-> eligible", text)
 
     def bash_session(self, d, chars, hour=10):
         """One session on trial day d: a prompt, a Bash call, its successful result of `chars` characters
@@ -612,3 +643,139 @@ class TickErrors(Base):
         s = trial.status(tz=UTC, now=at(date(2026, 12, 2)))
         self.assertEqual(s["tick_errors"], 1)          # the row before the trial's creation does not count
         self.assertIsNone(s["last_tick"])
+
+
+class RecordOfATrial(Base):
+    """Release B: the record's hive version comes from the trial file, and its client versions from the
+    trial's sessions only."""
+
+    def finished_trial(self):
+        t, _ = self.start()
+        self.run_days(t, 30)
+        done, = trial.finished()
+        return done, store.read_jsonl(self.home / "sessions.jsonl")
+
+    def test_the_trial_file_holds_the_package_version(self):
+        self.assertEqual(hive.__version__, "0.2.0")
+        done, rows = self.finished_trial()
+        self.assertEqual(done["hive"], "0.2.0")
+        self.assertEqual(record.build(done, rows, [], "max5")["hive"], "0.2.0")
+        old = {k: v for k, v in done.items() if k != "hive"}            # a trial file written by 0.1.0
+        self.assertEqual(record.build(old, rows, [], "max5")["hive"], "0.1.0")
+
+    def test_client_versions_count_only_the_trial_sessions(self):
+        done, rows = self.finished_trial()
+        rec = record.build(done, rows, [], "max5")
+        self.assertEqual(rec["client"], {"name": "claude-code", "version": "2.1.319", "version_low": "2.1.319",
+                                         "version_high": "2.1.319"})
+        stop = trial.parse(done["stop"]["time"])
+        first = min(trial.parse(r["time"]) for r in trial.arm_log(done["trial_id"]) if r["event"] == "applied")
+        model = next(r for r in rows if trial.counted_session(r))
+
+        def row(when, version):
+            return dict(model, start=trial.iso(when), end=trial.iso(when + timedelta(minutes=30)),
+                        client_version=version)
+        outside = [row(stop + timedelta(hours=1), "9.9.9"), row(stop, "9.9.8"), row(first - timedelta(hours=1), "1.0.0")]
+        self.assertEqual(record.build(done, rows + outside, [], "max5")["client"], rec["client"])
+        inside = [row(first + timedelta(days=2, hours=8), "2.1.330"), row(stop - timedelta(hours=1), "2.1.345")]
+        self.assertEqual(record.build(done, rows + outside + inside, [], "max5")["client"],
+                         {"name": "claude-code", "version": "2.1.319", "version_low": "2.1.319",
+                          "version_high": "2.1.345"})
+        low = [row(first + timedelta(days=3, hours=8), "2.1.30")]      # sorted as numbers, not as text
+        self.assertEqual(record.build(done, rows + inside + low, [], "max5")["client"]["version_low"], "2.1.30")
+
+    def test_the_plan_line_of_record_and_trial_start(self):
+        self.finished_trial()
+        unknown = "The plan is unknown, so the record will say unknown; set it with `hive config --plan`."
+        for plan, shown in ((None, True), ("max5", False)):
+            if plan:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    cli(["config", "--plan", plan])
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(cli(["record"]), 0)
+            self.assertEqual(unknown in out.getvalue().splitlines(), shown, plan)
+            store.append_jsonl(self.home / "sessions.jsonl", {             # newer than the trial's sessions
+                "start": (datetime.now(UTC).date() + timedelta(days=60)).isoformat() + "T00:00:00Z", "cost": 1.0,
+                "bash": {"cost": 0.5},
+                "s_sums": {"200000": [0, 0], "400000": [0, 0]}, "client_version": "2.1.341"})
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), mock.patch("builtins.input", return_value="no"):
+                self.assertEqual(cli(["trial", "start", "compact-window", "--value", "200000"]), 1)
+            self.assertEqual(unknown in out.getvalue().splitlines(), shown, plan)
+            self.assertIn("Not started.", out.getvalue())
+        recs = sorted((self.home / "records").glob("*.json"))
+        self.assertEqual(sorted(json.loads(f.read_text(encoding="utf-8"))["plan"] for f in recs), ["max5", "unknown"])
+
+
+class CodeHashes(Base):
+    """Release B: the trial file holds the hashes of the files a tick, a stop and a record use; a change is
+    logged once as code_changed and flags the record."""
+
+    def test_the_module_list_holds_every_module_those_modules_import(self):
+        pkg = Path(trial.__file__).resolve().parent
+        modules = {p.stem for p in pkg.glob("*.py")}
+        found = set()
+        for name in trial.CODE_MODULES:
+            tree = ast.parse((pkg / (name + ".py")).read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.level == 1:
+                    if node.module:
+                        found.add(node.module.split(".")[0])
+                    else:
+                        found.update(a.name for a in node.names if a.name in modules)
+        self.assertTrue(set(trial.CODE_MODULES) <= modules)
+        self.assertEqual(found - {"__init__"} - set(trial.CODE_MODULES), set())
+
+    def test_a_changed_file_is_logged_once_and_flags_the_record(self):
+        copy = Path(self.tmp.name) / "pkg"
+        shutil.copytree(Path(trial.__file__).resolve().parent, copy, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        with mock.patch.object(trial, "PACKAGE_DIR", copy):
+            t, _ = self.start()
+            self.assertEqual(sorted(t["code"]), trial.code_files("compact-window", "api-v1"))
+            self.assertIn("catalog/compact-window.json", t["code"])
+            self.assertIn("weights/api-v1.json", t["code"])
+            self.assertEqual(trial.changed_code(t), [])
+
+            def edit(i):
+                if i == 3:
+                    f = copy / "weights" / "api-v1.json"
+                    f.write_bytes(f.read_bytes() + b"\n")
+            self.run_days(t, 30, edit=edit)
+        rows = [r for r in store.read_jsonl(self.home / "arm_log.jsonl") if r["event"] == "code_changed"]
+        self.assertEqual([r["files"] for r in rows], [["weights/api-v1.json"]])
+        done, = trial.finished()
+        self.assertIn("code_changed", done["result"]["flags"])
+        self.assertIsNotNone(done["result"]["verdict"])                    # a flag, not a refusal
+        rec = record.build(done, store.read_jsonl(self.home / "sessions.jsonl"), [], "max5")
+        self.assertIn("code_changed", rec["flags"])
+        self.assertEqual(record.validate(rec), [])
+
+    def test_an_unchanged_package_logs_nothing_and_a_trial_without_hashes_is_not_compared(self):
+        t, _ = self.start()
+        self.run_days(t, 30)
+        self.assertNotIn("code_changed", [r["event"] for r in store.read_jsonl(self.home / "arm_log.jsonl")])
+        self.assertNotIn("code_changed", trial.finished()[0]["result"]["flags"])
+        self.assertEqual(trial.changed_code({"method": t["method"], "weights": "api-v1"}), [])
+
+
+class StaleTick(Base):
+    def test_status_warns_after_48_hours_without_an_applied_tick(self):
+        t, _ = self.start()
+        first = date.fromisoformat(t["start_date"])
+        self.run_days(t, 2)
+        last = at(first + timedelta(days=1))
+        self.assertIsNone(trial.status(tz=UTC, now=last + timedelta(hours=47))["warning"])
+        warning = trial.status(tz=UTC, now=last + timedelta(hours=49))["warning"]
+        self.assertIn("more than 48 hours ago", warning)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(trial, "now_utc", return_value=last + timedelta(hours=49)):
+            cli(["trial", "status"])
+        self.assertEqual(out.getvalue().splitlines()[-1], warning)
+        self.assertNotIn('"warning"', out.getvalue())
+
+    def test_before_the_first_tick_the_start_counts(self):
+        created = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        self.start(now=created)
+        self.assertIsNone(trial.status(tz=UTC, now=created + timedelta(hours=40))["warning"])
+        self.assertIsNotNone(trial.status(tz=UTC, now=created + timedelta(hours=49))["warning"])

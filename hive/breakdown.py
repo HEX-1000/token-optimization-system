@@ -6,12 +6,15 @@ Differences, none of which changes a number:
 - prices come from a weights file (weights/<id>.json) instead of a constant;
 - items of tool results carry the tool name and tool_use id (item.tool, item.tid), and the
   analysis keeps the running read weight (an.wr_cum), for the replay screen;
-- the probe, the report and the command line are left out.
+- the probe, the report and the command line are left out;
+- price_for matches a model id by the rule of model_key, not by the start of the id: a call whose id is a
+  key of the weights file has the same price as before, and an id that only starts with a key has none.
 The parity test of the development repository runs both on the same fixtures.
 Standard library only.
 """
 import base64
 import json
+import re
 import statistics
 import struct
 from collections import Counter, defaultdict
@@ -151,17 +154,50 @@ BUILTIN_TOOLS = frozenset({
 })
 
 
-def price_for(model):
-    """Price dict for a model id (exact, else longest key that is a prefix), or None."""
+# One matching rule for first-party, Bedrock and Vertex model ids. Cut from the front a platform prefix: an
+# optional inference profile and "anthropic." (Bedrock). Cut from the end, in this order: a tag in square
+# brackets (Claude Code's [1m]), a Bedrock version (-v1, -v1:0), a date of 8 digits after "-" or "@" (Vertex
+# writes "@"). What is left must equal a key of the weights file; an id is never matched by its start, so a
+# model released after the weights file has no price instead of the price of an older model of its line.
+PLATFORM_PREFIX = re.compile(r"^(?:(?:us|eu|apac|jp|au|global|us-gov)\.)?anthropic\.")
+TAG_SUFFIX = re.compile(r"\[[^\]]*\]$")
+BEDROCK_VERSION = re.compile(r"-v\d+(?::\d+)?$")
+DATE_SUFFIX = re.compile(r"[-@]\d{8}$")
+
+
+def model_key(model):
+    """(id after the cuts, True when a platform part was cut: a Bedrock prefix or a Vertex @date)."""
+    platform = False
+    key = model
+    cut = PLATFORM_PREFIX.sub("", key, count=1)
+    if cut != key:
+        key, platform = cut, True
+    key = TAG_SUFFIX.sub("", key, count=1)
+    key = BEDROCK_VERSION.sub("", key, count=1)
+    m = DATE_SUFFIX.search(key)
+    if m:
+        platform = platform or m.group(0).startswith("@")
+        key = key[:m.start()]
+    return key, platform
+
+
+def price_key(model):
+    """The key of the weights file that prices a model id, or None (see model_key)."""
     if not isinstance(model, str):
         return None
-    if model in PRICES:
-        return PRICES[model]
-    best = None
-    for key in PRICES:
-        if model.startswith(key) and (best is None or len(key) > len(best)):
-            best = key
-    return PRICES[best] if best else None
+    key, _platform = model_key(model)
+    return key if key in PRICES else None
+
+
+def is_platform_id(model):
+    """True when a model id is priced through a Bedrock or Vertex form of a first-party id."""
+    return isinstance(model, str) and price_key(model) is not None and model_key(model)[1]
+
+
+def price_for(model):
+    """Price dict for a model id by the rule of model_key, or None."""
+    key = price_key(model)
+    return PRICES[key] if key else None
 
 
 def cjson(obj):

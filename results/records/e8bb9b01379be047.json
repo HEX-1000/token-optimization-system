@@ -1,0 +1,88 @@
+{
+  "schema": "hive-record/1",
+  "hive": "0.1.0",
+  "verdict_code": "2",
+  "weights": "api-v1",
+  "method": {
+    "id": "bash-output-limit",
+    "version": 1,
+    "params": {
+      "limit": 4000
+    }
+  },
+  "kept_on": [],
+  "client": {
+    "name": "claude-code",
+    "version": "2.1.332",
+    "version_low": "2.1.330",
+    "version_high": "2.1.345"
+  },
+  "os": "windows",
+  "plan": "max5",
+  "start_week": "2026-W47",
+  "node_shares": {
+    "agentic": 0.5,
+    "model_effort": 0.3,
+    "chat": 0.15,
+    "vision": 0.0,
+    "other": 0.05
+  },
+  "arms": {
+    "on": {
+      "active_days": 10,
+      "prompts": 554,
+      "cost_per_prompt": 2.26,
+      "calls_per_prompt": 24.9,
+      "guards": {
+        "tool_error": 0.019,
+        "interrupt": 0.00181,
+        "reread": 0.233,
+        "reread_after_compact": 0.153,
+        "repeat_command": 0.00407
+      }
+    },
+    "off": {
+      "active_days": 10,
+      "prompts": 604,
+      "cost_per_prompt": 1.81,
+      "calls_per_prompt": 19.0,
+      "guards": {
+        "tool_error": 0.0208,
+        "interrupt": 0.00497,
+        "reread": 0.22,
+        "reread_after_compact": 0.274,
+        "repeat_command": 0.00351
+      }
+    }
+  },
+  "cost_ratio": {
+    "estimate": 1.25,
+    "high": 1.88,
+    "low": 0.886
+  },
+  "own_guard_ratio": {
+    "estimate": 1.16,
+    "high": 1.83,
+    "low": 0.659
+  },
+  "component_ratio": {
+    "estimate": 1.01,
+    "high": 1.52,
+    "low": 0.733
+  },
+  "cost_per_call_ratio": {
+    "estimate": 0.954,
+    "high": 1.14,
+    "low": 0.798
+  },
+  "notes": {
+    "on": 0,
+    "off": 0
+  },
+  "replay": {
+    "net_saving_share": 0.0334,
+    "needed_rate": 0.206
+  },
+  "verdict": "no_saving_shown",
+  "flags": []
+}
