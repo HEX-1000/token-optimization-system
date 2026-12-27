@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 from hive import __main__ as cli
-from hive import breakdown, sense, store
+from hive import breakdown, sense, store, weights
 from hive.tests.logs import CHAIN3_COST, Log, chain3, tool_use, use
 
 CANARY = "zqxCANARYqz"
@@ -53,7 +53,7 @@ class Rows(Base):
         self.assertEqual(row["prompts"], 1)
         self.assertEqual(row["entrypoint"], "cli")
         self.assertEqual(row["client_version"], "2.1.319")
-        self.assertEqual(row["weights"], "api-v1")
+        self.assertEqual(row["weights"], weights.DEFAULT)
         self.assertEqual(row["s_sums"]["200000"], [31130, 31130])     # below the window: S = 0
         self.assertEqual(row["bash"]["results"], 1)
         self.assertEqual(row["guards"]["tool_error"], [0, 2])
@@ -206,10 +206,38 @@ class Canary(Base):
                 self.assertNotIn(CANARY.lower(), json.dumps(rest).lower())
 
 
+class NewWeightsFile(Base):
+    def test_a_row_of_an_older_weights_file_is_priced_again_while_its_log_exists(self):
+        for name in ("kept", "deleted"):
+            log = Log()
+            u = log.user("go")
+            log.call("m-" + name, [{"type": "text", "text": "ok"}], use(inp=1000, out=10), u, model="claude-opus-5-6")
+            log.write(self.root, name=name)
+        try:
+            breakdown.use_weights("api-v1")
+            sense.sense([self.root], fold_case=True)
+        finally:
+            breakdown.use_weights(weights.DEFAULT)
+        self.assertEqual([(r["weights"], r["cost"], r["checks"]["unpriced_calls"]) for r in self.rows()],
+                         [("api-v1", 0.0, 1)] * 2)
+        next(self.root.rglob("deleted.jsonl")).unlink()
+        r = sense.sense([self.root], fold_case=True)
+        self.assertEqual((r["rows_built"], r["rows_of_deleted_logs"]), (1, 1))
+        rows = {row["session"]: row for row in self.rows()}
+        self.assertEqual((rows["deleted"]["weights"], rows["deleted"]["cost"]), ("api-v1", 0.0))
+        self.assertEqual((rows["kept"]["weights"], rows["kept"]["checks"]["unpriced_calls"]), (weights.DEFAULT, 0))
+        self.assertTrue(math.isclose(rows["kept"]["cost"], (1000 * 4 + 10 * 20) / 1e6, rel_tol=1e-9))
+
+
 class Weights(unittest.TestCase):
     def test_use_weights_switches_and_restores(self):
         before = dict(breakdown.PRICES)
-        breakdown.use_weights("api-v1")
+        try:
+            breakdown.use_weights("api-v1")
+            self.assertEqual(breakdown.WEIGHTS, "api-v1")
+            self.assertEqual(breakdown.PRICES, weights.prices("api-v1"))
+        finally:
+            breakdown.use_weights(weights.DEFAULT)
         self.assertEqual(breakdown.PRICES, before)
         with self.assertRaises(ValueError):
             breakdown.use_weights("../secret")

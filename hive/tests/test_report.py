@@ -1,4 +1,4 @@
-"""Tests of `hive report`, the weights files api-v2 and api-v3 and the model id rule of breakdown.model_key. Run from the folder that holds hive/:
+"""Tests of `hive report`, the weights files api-v2 to api-v4 and the model id rule of breakdown.model_key. Run from the folder that holds hive/:
 
     python -B -m unittest discover -s hive/tests -t . -v
 
@@ -167,7 +167,7 @@ class Totals(Base):
         self.assertIn("weighted {})".format(report.fmt_usd(cost)), text)
         self.assertIn("Calls without a price: 1 (other model id 1)", text)
         self.assertIn("Every weighted total above leaves out the calls without a price.", text)
-        self.assertIn("Weights: api-v3.", text)
+        self.assertIn("Weights: api-v4.", text)
         self.assertIn("Calls priced through a Bedrock or Vertex model id: 0;", text)
         for head in ("By source", "Compartments", "By model", "By token kind", "Context", "Checks"):
             self.assertIn("\n" + head, "\n" + text)
@@ -483,7 +483,6 @@ class WeightsV2(unittest.TestCase):
         added = set(v2["models"]) - set(v1["models"])
         self.assertEqual(added, set(v2["added"]["models"]))
         self.assertEqual(v2["added"]["date"], "2026-11-22")
-        self.assertEqual(weights.DEFAULT, "api-v1")
 
     def test_price_key_agrees_with_price_for(self):
         breakdown.use_weights("api-v2")
@@ -590,8 +589,29 @@ class WeightsV3(unittest.TestCase):
         self.assertEqual(v3["models"], v2["models"])
         self.assertNotIn("starts with", v3["source"])
         self.assertIn("2026-12-12", v3["source"])
-        self.assertEqual(report.WEIGHTS, "api-v3")
-        self.assertEqual(weights.DEFAULT, "api-v1")
+
+
+class WeightsV4(unittest.TestCase):
+    def test_api_v4_adds_the_two_5_6_models_and_changes_no_price(self):
+        # The pricing page read on 2026-12-27: every price of api-v3 unchanged, the 5.6 models as the 5.5 ones.
+        v3, v4 = weights.load("api-v3"), weights.load("api-v4")
+        for model, row in v3["models"].items():
+            self.assertEqual(v4["models"][model], row, model)
+        self.assertEqual(set(v4["models"]) - set(v3["models"]), {"claude-opus-5-6", "claude-sonnet-5-6"})
+        self.assertEqual(v4["models"]["claude-opus-5-6"],
+                         {"input": 4.0, "w5m": 5.0, "w1h": 8.0, "read": 0.20, "output": 20.0})
+        self.assertEqual(v4["models"]["claude-sonnet-5-6"],
+                         {"input": 2.0, "w5m": 2.5, "w1h": 4.0, "read": 0.10, "output": 10.0})
+        self.assertIn("2026-12-27", v4["source"])
+
+    def test_every_command_uses_api_v4(self):
+        self.assertEqual(weights.DEFAULT, "api-v4")
+        self.assertEqual(report.WEIGHTS, weights.DEFAULT)
+        self.assertEqual(breakdown.WEIGHTS, weights.DEFAULT)
+        for model in ("claude-opus-5-6", "claude-opus-5-6[1m]", "claude-sonnet-5-6"):
+            self.assertIsNotNone(breakdown.price_for(model), model)
+        self.assertTrue(breakdown.is_platform_id("global.anthropic.claude-opus-5-6"))
+        self.assertIsNone(breakdown.price_for("claude-opus-5-7"))
 
 
 if __name__ == "__main__":

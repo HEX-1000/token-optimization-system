@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.27.1 (2026-12-27)
+
+- Prices for Claude Opus 5.6 and Claude Sonnet 5.6: `api-v4`, read from the pricing page on 2026-12-27. The prices of the other models are the same as in `api-v3`. Before, calls to the two models had no price and were left out of every weighted total.
+- `sense`, `suggest`, `baseline`, `replay`, `simulate --own` and `trial start` now use the same price file as `report`. Before, they used `api-v1`, which has five models.
+- After the update, run `python -m hive sense` once. It prices the sessions again whose logs still exist; a session whose log Claude Code has deleted keeps its old numbers. Finish or stop a running trial before the update; otherwise its record gets the flag `code_changed`.
+- The hive package is 0.2.1. Retrieval server: unchanged, still 0.25.2.
+
 ## 0.27.0 (2026-12-12)
 
 - The trial loop is documented and released: it switches one Claude Code setting on and off on random days of your own work and judges the cost per typed prompt. See "Test one setting on your own work" in the README.

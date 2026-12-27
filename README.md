@@ -37,10 +37,10 @@ python -m hive report
 The first lines look like this. The numbers differ on every machine; `<n>` stands for a number and `<date>` for a date.
 
 ```text
-Hive 0.2.0 report, read only
+Hive 0.2.1 report, read only
 Period: sessions whose first record is dated <date> to <date> (last 28 days, UTC)
 Sessions: <n> main, <n> subagent; counted calls <n> (calls repeated from an earlier file, not counted: <n>)
-Weights: api-v3. Weighted cost is each token times the API price of its billing type for the call's model; it is not a bill, and on a subscription it stands in for plan usage.
+Weights: api-v4. Weighted cost is each token times the API price of its billing type for the call's model; it is not a bill, and on a subscription it stands in for plan usage.
 
 By source: tokens by category (main and subagent sessions)
   shares are of the total of all rows below (raw <n> tokens, weighted $<n>)
@@ -64,7 +64,7 @@ Options: `--dir <folder>` (repeatable) names the log folder, `--days <n>` sets t
 
 ### What the numbers are
 
-Weighted cost is each token times the API price of its type for the model of that call. The prices are in `hive/weights/api-v3.json` with their source, the Anthropic pricing page read on 2026-12-12 (the same prices as `api-v2`). The dollar figures are not a bill. On a subscription they stand in for how fast plan usage is spent. Calls to a model without a price are left out of every weighted total and are counted under Checks.
+Weighted cost is each token times the API price of its type for the model of that call. The prices are in `hive/weights/api-v4.json` with their source, the Anthropic pricing page read on 2026-12-27. Every command uses this file. The dollar figures are not a bill. On a subscription they stand in for how fast plan usage is spent. Calls to a model without a price are left out of every weighted total and are counted under Checks.
 
 A model id from the logs is matched to the price file by one rule. From the front, the Bedrock prefix `anthropic.` is cut, together with an inference profile before it (`us.`, `eu.`, `apac.`, `jp.`, `au.`, `global.` or `us-gov.`). From the end, in this order: a tag in square brackets such as `[1m]`, a Bedrock version such as `-v1` or `-v1:0`, and a date of 8 digits after `-` or `@`. What is left must equal a model in the price file; there is no match by the start of an id. So `us.anthropic.claude-sonnet-4-5-20250929-v1:0` is priced as `claude-sonnet-4-5`, and a model released after the price file has no price until a new file lists it. A Bedrock or Vertex id gets the first-party price. Those platforms have their own prices, which can differ by region; Checks counts these calls.
 
@@ -319,7 +319,7 @@ The first part of that is the trial loop and its record (see [Test one setting o
 
 ## Versions
 
-Current: **0.27.0**, which documents the trial loop and ships the first trial record. The hive package is 0.2.0. The retrieval server is 0.25.2 (retrieval V0.25.0 with compact output) and has not changed. See [CHANGELOG.md](CHANGELOG.md).
+Current: **0.27.1**, which adds the prices of Claude Opus 5.6 and Claude Sonnet 5.6. The hive package is 0.2.1. The retrieval server is 0.25.2 (retrieval V0.25.0 with compact output) and has not changed. See [CHANGELOG.md](CHANGELOG.md).
 
 Development and experiments happen in a separate repository. Changes reach this one after they are measured on the evaluation suite. Bug reports are welcome as [issues](../../issues), questions and ideas in [Discussions](../../discussions). Both are public, so do not paste document text, file names or folder paths there. If you tried the server on your own files, the "Report a result" form asks for numbers and a general description. It never asks for document text, file names or your questions.
 

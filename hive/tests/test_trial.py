@@ -656,10 +656,10 @@ class RecordOfATrial(Base):
         return done, store.read_jsonl(self.home / "sessions.jsonl")
 
     def test_the_trial_file_holds_the_package_version(self):
-        self.assertEqual(hive.__version__, "0.2.0")
+        self.assertEqual(hive.__version__, "0.2.1")
         done, rows = self.finished_trial()
-        self.assertEqual(done["hive"], "0.2.0")
-        self.assertEqual(record.build(done, rows, [], "max5")["hive"], "0.2.0")
+        self.assertEqual(done["hive"], "0.2.1")
+        self.assertEqual(record.build(done, rows, [], "max5")["hive"], "0.2.1")
         old = {k: v for k, v in done.items() if k != "hive"}            # a trial file written by 0.1.0
         self.assertEqual(record.build(old, rows, [], "max5")["hive"], "0.1.0")
 
@@ -732,18 +732,18 @@ class CodeHashes(Base):
         shutil.copytree(Path(trial.__file__).resolve().parent, copy, ignore=shutil.ignore_patterns("tests", "__pycache__"))
         with mock.patch.object(trial, "PACKAGE_DIR", copy):
             t, _ = self.start()
-            self.assertEqual(sorted(t["code"]), trial.code_files("compact-window", "api-v1"))
+            self.assertEqual(sorted(t["code"]), trial.code_files("compact-window", "api-v4"))
             self.assertIn("catalog/compact-window.json", t["code"])
-            self.assertIn("weights/api-v1.json", t["code"])
+            self.assertIn("weights/api-v4.json", t["code"])
             self.assertEqual(trial.changed_code(t), [])
 
             def edit(i):
                 if i == 3:
-                    f = copy / "weights" / "api-v1.json"
+                    f = copy / "weights" / "api-v4.json"
                     f.write_bytes(f.read_bytes() + b"\n")
             self.run_days(t, 30, edit=edit)
         rows = [r for r in store.read_jsonl(self.home / "arm_log.jsonl") if r["event"] == "code_changed"]
-        self.assertEqual([r["files"] for r in rows], [["weights/api-v1.json"]])
+        self.assertEqual([r["files"] for r in rows], [["weights/api-v4.json"]])
         done, = trial.finished()
         self.assertIn("code_changed", done["result"]["flags"])
         self.assertIsNotNone(done["result"]["verdict"])                    # a flag, not a refusal
@@ -756,7 +756,7 @@ class CodeHashes(Base):
         self.run_days(t, 30)
         self.assertNotIn("code_changed", [r["event"] for r in store.read_jsonl(self.home / "arm_log.jsonl")])
         self.assertNotIn("code_changed", trial.finished()[0]["result"]["flags"])
-        self.assertEqual(trial.changed_code({"method": t["method"], "weights": "api-v1"}), [])
+        self.assertEqual(trial.changed_code({"method": t["method"], "weights": "api-v4"}), [])
 
 
 class StaleTick(Base):

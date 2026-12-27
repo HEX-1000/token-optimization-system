@@ -12,15 +12,15 @@ merged into one row "MCP tools", a label not on the list is printed as "other", 
 only when it has the form of a Claude model id. --names adds the server names, the raw model ids and a
 table per project, and says so in its first line. There is no table per day and none per session.
 
-Prices come from the weights file WEIGHTS (api-v3: the models of the pricing page read on 2026-12-12, the
-same prices as api-v2). A model id is priced by the rule of breakdown.model_key: a Bedrock or Vertex form of
-a first-party id is priced as the first-party model, and Checks counts those calls. weights.DEFAULT and the
-module-wide prices of breakdown are restored after a run.
+Prices come from the weights file WEIGHTS, which is weights.DEFAULT, the file of every command. A model id
+is priced by the rule of breakdown.model_key: a Bedrock or Vertex form of a first-party id is priced as the
+first-party model, and Checks counts those calls. The module-wide prices of breakdown are restored after a
+run.
 
 The shortest period is MIN_DAYS days. A trial's schedule is drawn in pairs of days, so any 7 calendar days
 hold 3 or 4 on-days and a report is never one arm; this program does not hand out one day's numbers.
 
-The thinking and effort tables (step 13 of the dev repo's plan): thinking tokens come from the loader's calls;
+The thinking and effort tables: thinking tokens come from the loader's calls;
 the effort level does not, because breakdown.py does not read it, so call_fields reads each file's records a
 second time. The thinking table splits the source table's thinking row by the model that produced each block:
 the output, then the same blocks in the context of later calls (one cache write, then reads until the next
@@ -37,9 +37,9 @@ from pathlib import Path
 
 from . import __version__
 from . import breakdown as tb
-from . import profile, sense
+from . import profile, sense, weights
 
-WEIGHTS = "api-v3"
+WEIGHTS = weights.DEFAULT
 PERIOD_DAYS = 28
 MIN_DAYS = 7          # no shorter period: a report of one day would show a running trial's day
 MCP = "MCP tools"

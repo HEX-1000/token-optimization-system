@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 WEIGHTS_DIR = Path(__file__).resolve().parent / "weights"
-DEFAULT = "api-v1"
+DEFAULT = "api-v4"      # the prices of every command; a new price file is named here
 KINDS = ("input", "w5m", "w1h", "read", "output")
 ID = re.compile(r"^[a-z0-9-]{1,40}$")
 
